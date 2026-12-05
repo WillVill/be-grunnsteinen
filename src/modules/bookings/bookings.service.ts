@@ -9,6 +9,14 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, QueryFilter } from 'mongoose';
 import { Booking, BookingDocument, BookingStatus } from './schemas/booking.schema';
 import { Resource, ResourceDocument } from '../resources/schemas/resource.schema';
+import {
+  ResourceBlock,
+  ResourceBlockDocument,
+} from '../resources/schemas/resource-block.schema';
+import {
+  DATE_HOLDING_STATUSES,
+  blocksOverlappingFilter,
+} from '../resources/resource-calendar';
 import { User, UserDocument, UserRole, isBoardOrAbove } from '../users/schemas/user.schema';
 import {
   CreateBookingDto,
@@ -37,6 +45,8 @@ export class BookingsService {
     private readonly resourceModel: Model<ResourceDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
+    @InjectModel(ResourceBlock.name)
+    private readonly blockModel: Model<ResourceBlockDocument>,
     private readonly notificationService: NotificationService,
     private readonly emailService: EmailService,
     private readonly conceptsService: ConceptsService,
@@ -360,6 +370,21 @@ export class BookingsService {
       throw new BadRequestException('Only pending bookings can be approved');
     }
 
+    // The dates may have been blocked, or (for requests made before pending requests
+    // held their dates) confirmed for someone else, since the request was made.
+    const isStillAvailable = await this.checkAvailability(
+      booking.resourceId.toString(),
+      booking.startDate,
+      booking.endDate,
+      bookingId,
+      [BookingStatus.CONFIRMED],
+    );
+    if (!isStillAvailable) {
+      throw new BadRequestException(
+        'Datoene er ikke lenger ledige: de er sperret eller booket av noen andre. Avslå forespørselen.',
+      );
+    }
+
     // Update status
     booking.status = BookingStatus.CONFIRMED;
     await booking.save();
@@ -609,33 +634,36 @@ export class BookingsService {
   }
 
   /**
-   * Check availability for a resource
+   * Whether [startDate, endDate) is free for a resource: no overlapping booking in
+   * `statuses` (by default pending and confirmed, which both hold their dates) and
+   * no blocked day touched by the interval.
    */
   async checkAvailability(
     resourceId: string,
     startDate: Date,
     endDate: Date,
     excludeBookingId?: string,
+    statuses: BookingStatus[] = DATE_HOLDING_STATUSES,
   ): Promise<boolean> {
-    // Build query for overlapping confirmed bookings
     const overlapQuery: QueryFilter<BookingDocument> = {
       resourceId: new Types.ObjectId(resourceId),
-      status: BookingStatus.CONFIRMED,
-      $or: [
-        // Booking starts before our end date and ends after our start date
-        {
-          startDate: { $lt: endDate },
-          endDate: { $gt: startDate },
-        },
-      ],
+      status: { $in: statuses },
+      startDate: { $lt: endDate },
+      endDate: { $gt: startDate },
     };
 
     if (excludeBookingId) {
       overlapQuery._id = { $ne: new Types.ObjectId(excludeBookingId) };
     }
 
-    const overlappingBooking = await this.bookingModel.findOne(overlapQuery);
-    return !overlappingBooking;
+    const [overlappingBooking, overlappingBlock] = await Promise.all([
+      this.bookingModel.findOne(overlapQuery),
+      this.blockModel.findOne({
+        resourceId: new Types.ObjectId(resourceId),
+        ...blocksOverlappingFilter(new Date(startDate), new Date(endDate)),
+      }),
+    ]);
+    return !overlappingBooking && !overlappingBlock;
   }
 
   /**

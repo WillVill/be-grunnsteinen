@@ -7,7 +7,21 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, QueryFilter } from 'mongoose';
 import { Resource, ResourceDocument } from './schemas/resource.schema';
-import { CreateResourceDto, UpdateResourceDto, ResourceQueryDto } from './dto';
+import { ResourceBlock, ResourceBlockDocument } from './schemas/resource-block.schema';
+import { Booking, BookingDocument, BookingStatus } from '../bookings/schemas/booking.schema';
+import {
+  CreateResourceDto,
+  UpdateResourceDto,
+  ResourceQueryDto,
+  CreateResourceBlockDto,
+} from './dto';
+import {
+  DATE_HOLDING_STATUSES,
+  MAX_CALENDAR_DAYS,
+  dayCount,
+  isYmd,
+  osloDayRange,
+} from './resource-calendar';
 import { PaginatedResponseDto } from '../../common/dto/pagination.dto';
 import { S3Service } from '../../shared/services/s3.service';
 import { ConceptsService } from '../concepts/concepts.service';
@@ -19,6 +33,34 @@ export interface TimeSlot {
   available: boolean;
 }
 
+/** A booking as the calendar shows it. Admins also get the id and who booked. */
+export interface CalendarBooking {
+  start: Date;
+  end: Date;
+  status: BookingStatus;
+  isMine: boolean;
+  id?: string;
+  userName?: string;
+}
+
+/** A blocked day range. Admins also get the internal reason. */
+export interface CalendarBlock {
+  id: string;
+  startDay: string;
+  endDay: string;
+  reason?: string;
+}
+
+export interface ResourceCalendar {
+  bookings: CalendarBooking[];
+  blocks: CalendarBlock[];
+}
+
+export interface CalendarViewer {
+  userId: string;
+  isBoard: boolean;
+}
+
 @Injectable()
 export class ResourcesService {
   private readonly logger = new Logger(ResourcesService.name);
@@ -26,6 +68,10 @@ export class ResourcesService {
   constructor(
     @InjectModel(Resource.name)
     private readonly resourceModel: Model<ResourceDocument>,
+    @InjectModel(ResourceBlock.name)
+    private readonly blockModel: Model<ResourceBlockDocument>,
+    @InjectModel(Booking.name)
+    private readonly bookingModel: Model<BookingDocument>,
     private readonly s3Service: S3Service,
     private readonly conceptsService: ConceptsService,
   ) {}
@@ -343,5 +389,142 @@ export class ResourcesService {
 
     return slots;
   }
-}
 
+  /**
+   * Bookings and blocked days for a resource over [startDay, endDay] (Oslo days, inclusive).
+   * Pending and confirmed bookings both hold their dates (see DATE_HOLDING_STATUSES).
+   */
+  async getCalendar(
+    resourceId: string,
+    orgId: string,
+    startDay: string,
+    endDay: string,
+    viewer: CalendarViewer,
+  ): Promise<ResourceCalendar> {
+    if (!isYmd(startDay) || !isYmd(endDay)) {
+      throw new BadRequestException('start and end must be valid YYYY-MM-DD dates');
+    }
+    if (endDay < startDay) {
+      throw new BadRequestException('end must not be before start');
+    }
+    if (dayCount(startDay, endDay) > MAX_CALENDAR_DAYS) {
+      throw new BadRequestException(`The range can be at most ${MAX_CALENDAR_DAYS} days`);
+    }
+
+    const resource = await this.findById(resourceId, orgId);
+    const { start, end } = osloDayRange(startDay, endDay);
+
+    const [bookings, blocks] = await Promise.all([
+      this.bookingModel
+        .find({
+          organizationId: new Types.ObjectId(orgId),
+          resourceId: resource._id,
+          status: { $in: DATE_HOLDING_STATUSES },
+          startDate: { $lt: end },
+          endDate: { $gt: start },
+        })
+        .populate('userId', 'name')
+        .sort({ startDate: 1 })
+        .exec(),
+      this.blockModel
+        .find({
+          organizationId: new Types.ObjectId(orgId),
+          resourceId: resource._id,
+          startDay: { $lte: endDay },
+          endDay: { $gte: startDay },
+        })
+        .sort({ startDay: 1 })
+        .exec(),
+    ]);
+
+    return {
+      bookings: bookings.map((booking) => {
+        const user = booking.userId as unknown as { _id?: Types.ObjectId; name?: string } | Types.ObjectId;
+        const bookerId = user && '_id' in user && user._id ? user._id.toString() : user?.toString();
+        return {
+          start: booking.startDate,
+          end: booking.endDate,
+          status: booking.status,
+          isMine: bookerId === viewer.userId,
+          ...(viewer.isBoard
+            ? { id: booking._id.toString(), userName: (user as { name?: string })?.name }
+            : {}),
+        };
+      }),
+      blocks: blocks.map((block) => ({
+        id: block._id.toString(),
+        startDay: block.startDay,
+        endDay: block.endDay,
+        ...(viewer.isBoard && block.reason ? { reason: block.reason } : {}),
+      })),
+    };
+  }
+
+  /**
+   * Block whole days for a resource (board/admin). Refused when a confirmed booking
+   * falls in the range: cancel that booking first. Pending requests in the range stay,
+   * but can no longer be approved.
+   */
+  async createBlock(
+    resourceId: string,
+    orgId: string,
+    userId: string,
+    dto: CreateResourceBlockDto,
+  ): Promise<ResourceBlockDocument> {
+    if (!isYmd(dto.startDay) || !isYmd(dto.endDay)) {
+      throw new BadRequestException('startDay and endDay must be valid YYYY-MM-DD dates');
+    }
+    if (dto.endDay < dto.startDay) {
+      throw new BadRequestException('endDay must not be before startDay');
+    }
+    if (dayCount(dto.startDay, dto.endDay) > MAX_CALENDAR_DAYS) {
+      throw new BadRequestException(`A block can be at most ${MAX_CALENDAR_DAYS} days`);
+    }
+
+    const resource = await this.findById(resourceId, orgId);
+    const { start, end } = osloDayRange(dto.startDay, dto.endDay);
+
+    const confirmed = await this.bookingModel.findOne({
+      organizationId: new Types.ObjectId(orgId),
+      resourceId: resource._id,
+      status: BookingStatus.CONFIRMED,
+      startDate: { $lt: end },
+      endDate: { $gt: start },
+    });
+    if (confirmed) {
+      throw new BadRequestException(
+        'Det finnes en bekreftet booking i perioden. Avbestill den før du sperrer datoene.',
+      );
+    }
+
+    const block = await this.blockModel.create({
+      organizationId: new Types.ObjectId(orgId),
+      resourceId: resource._id,
+      startDay: dto.startDay,
+      endDay: dto.endDay,
+      reason: dto.reason,
+      createdBy: new Types.ObjectId(userId),
+    });
+
+    this.logger.log(
+      `Resource ${resourceId} blocked ${dto.startDay}..${dto.endDay} by ${userId}`,
+    );
+    return block;
+  }
+
+  /** Remove a block (board/admin). */
+  async deleteBlock(resourceId: string, blockId: string, orgId: string): Promise<void> {
+    if (!Types.ObjectId.isValid(blockId) || !Types.ObjectId.isValid(resourceId)) {
+      throw new NotFoundException('Block not found');
+    }
+    const result = await this.blockModel.deleteOne({
+      _id: new Types.ObjectId(blockId),
+      resourceId: new Types.ObjectId(resourceId),
+      organizationId: new Types.ObjectId(orgId),
+    });
+    if (result.deletedCount === 0) {
+      throw new NotFoundException('Block not found');
+    }
+    this.logger.log(`Resource block removed: ${blockId}`);
+  }
+}

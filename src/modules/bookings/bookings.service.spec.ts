@@ -1,10 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { BookingsService } from './bookings.service';
 import { Booking, BookingStatus } from './schemas/booking.schema';
 import { Resource } from '../resources/schemas/resource.schema';
+import { ResourceBlock } from '../resources/schemas/resource-block.schema';
 import { User, UserRole } from '../users/schemas/user.schema';
 import { NotificationService } from '../../shared/services/notification.service';
 import { EmailService } from '../../shared/services/email.service';
@@ -34,6 +35,7 @@ describe('BookingsService organisation scoping', () => {
   let bookingFindOneAndUpdate: jest.Mock;
   let bookingCreate: jest.Mock;
   let resourceFindOne: jest.Mock;
+  let blockFindOne: jest.Mock;
   let booking: any;
 
   /** Records only exist in `orgId`: findOne honours the organisation like Mongo would. */
@@ -47,8 +49,11 @@ describe('BookingsService organisation scoping', () => {
       userId: new Types.ObjectId(),
       resourceId: new Types.ObjectId(resourceId),
       status: BookingStatus.PENDING,
+      startDate: new Date('2026-12-10T14:00:00Z'),
+      endDate: new Date('2026-12-12T11:00:00Z'),
       save: jest.fn(),
     };
+    blockFindOne = jest.fn().mockResolvedValue(null);
     bookingFindOne = jest.fn(inOrg(() => booking));
     bookingFindOneAndUpdate = jest.fn(() => query(booking));
     bookingCreate = jest.fn();
@@ -67,6 +72,7 @@ describe('BookingsService organisation scoping', () => {
           },
         },
         { provide: getModelToken(Resource.name), useValue: { findOne: resourceFindOne, findById: jest.fn().mockResolvedValue(null) } },
+        { provide: getModelToken(ResourceBlock.name), useValue: { findOne: blockFindOne } },
         { provide: getModelToken(User.name), useValue: { findById: jest.fn().mockResolvedValue({ role: UserRole.ADMIN }) } },
         { provide: NotificationService, useValue: {} },
         { provide: EmailService, useValue: {} },
@@ -121,5 +127,38 @@ describe('BookingsService organisation scoping', () => {
     await expect(service.create(adminId, otherOrgId, dto)).rejects.toBeInstanceOf(NotFoundException);
     expect(resourceFindOne.mock.calls[0][0]).toEqual({ _id: resourceId, organizationId: new Types.ObjectId(otherOrgId) });
     expect(bookingCreate).not.toHaveBeenCalled();
+  });
+
+  describe('dates held by bookings and blocks', () => {
+    it('approve is refused when the dates were blocked after the request', async () => {
+      blockFindOne.mockResolvedValue({ startDay: '2026-12-11', endDay: '2026-12-11' });
+      await expect(service.approve(bookingId, adminId, orgId)).rejects.toBeInstanceOf(BadRequestException);
+      expect(booking.save).not.toHaveBeenCalled();
+      expect(blockFindOne.mock.calls[0][0]).toEqual({
+        resourceId: new Types.ObjectId(resourceId),
+        startDay: { $lte: '2026-12-12' },
+        endDay: { $gte: '2026-12-10' },
+      });
+    });
+
+    it('approve checks only confirmed bookings, excluding the request itself', async () => {
+      await service.approve(bookingId, adminId, orgId);
+      const overlap = bookingFindOne.mock.calls.map((c) => c[0]).find((f) => f.status);
+      expect(overlap.status).toEqual({ $in: [BookingStatus.CONFIRMED] });
+      expect(overlap._id).toEqual({ $ne: new Types.ObjectId(bookingId) });
+    });
+
+    it('a new request is checked against pending and confirmed bookings', async () => {
+      await service.checkAvailability(resourceId, booking.startDate, booking.endDate);
+      const overlap = bookingFindOne.mock.calls[0][0];
+      expect(overlap.status).toEqual({ $in: [BookingStatus.CONFIRMED, BookingStatus.PENDING] });
+      expect(overlap.startDate).toEqual({ $lt: booking.endDate });
+      expect(overlap.endDate).toEqual({ $gt: booking.startDate });
+    });
+
+    it('a blocked day makes the dates unavailable', async () => {
+      blockFindOne.mockResolvedValue({ startDay: '2026-12-12', endDay: '2026-12-20' });
+      await expect(service.checkAvailability(resourceId, booking.startDate, booking.endDate)).resolves.toBe(false);
+    });
   });
 });
