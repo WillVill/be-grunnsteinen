@@ -13,6 +13,7 @@ import { Building } from '../buildings/schemas/building.schema';
 import { EmailService } from '../../shared/services/email.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { TenantProfilesService } from '../tenant-profiles/tenant-profiles.service';
+import { UsersService } from '../users/users.service';
 
 function hashToken(plain: string) {
   return crypto.createHash('sha256').update(plain).digest('hex');
@@ -23,9 +24,13 @@ describe('AuthService admin setup flow', () => {
   let userModelFindOne: jest.Mock;
   let userModelFindById: jest.Mock;
   let save: jest.Mock;
+  let resendAdminInvite: jest.Mock;
+  let sendPasswordResetEmail: jest.Mock;
 
   const buildModule = async (userDoc: any = null) => {
     save = jest.fn().mockResolvedValue(undefined);
+    resendAdminInvite = jest.fn().mockResolvedValue(undefined);
+    sendPasswordResetEmail = jest.fn().mockResolvedValue(undefined);
     userModelFindOne = jest.fn();
     userModelFindById = jest.fn();
 
@@ -53,9 +58,10 @@ describe('AuthService admin setup flow', () => {
         { provide: getModelToken(Building.name), useValue: { findById: jest.fn().mockResolvedValue(null) } },
         { provide: JwtService, useValue: { sign: () => 'token-xyz', verify: jest.fn() } },
         { provide: ConfigService, useValue: { get: () => 'secret' } },
-        { provide: EmailService, useValue: { sendEmail: jest.fn(), sendWelcomeEmail: jest.fn(), sendPasswordResetEmail: jest.fn(), sendPasswordChangedEmail: jest.fn().mockResolvedValue(undefined) } },
+        { provide: EmailService, useValue: { sendEmail: jest.fn(), sendWelcomeEmail: jest.fn(), sendPasswordResetEmail, sendPasswordChangedEmail: jest.fn().mockResolvedValue(undefined) } },
         { provide: InvitationsService, useValue: { validate: jest.fn(), markAccepted: jest.fn() } },
         { provide: TenantProfilesService, useValue: { markRegistered: jest.fn() } },
+        { provide: UsersService, useValue: { resendAdminInvite } },
       ],
     }).compile();
 
@@ -148,6 +154,63 @@ describe('AuthService admin setup flow', () => {
       } catch (e: any) {
         expect(e).toBeInstanceOf(UnauthorizedException);
         expect(e.getResponse()).toEqual(expect.objectContaining({ code: 'ACCOUNT_PENDING_SETUP' }));
+      }
+    });
+  });
+
+  describe('forgotPassword for an account that never finished setup', () => {
+    const orgId = new Types.ObjectId('507f1f77bcf86cd799439011');
+
+    it('sends a fresh setup invitation instead of a reset link', async () => {
+      const userId = new Types.ObjectId();
+      await buildModule({
+        _id: userId,
+        email: 'pending@example.com',
+        name: 'pending',
+        isActive: false,
+        setupTokenExpires: new Date(Date.now() - 60 * 1000), // already expired
+        organizationId: orgId,
+        save,
+      });
+
+      await service.forgotPassword({ email: 'pending@example.com' } as any);
+
+      expect(resendAdminInvite).toHaveBeenCalledWith(orgId.toString(), userId.toString());
+      expect(sendPasswordResetEmail).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('still sends a reset link to active users', async () => {
+      await buildModule({
+        _id: new Types.ObjectId(),
+        email: 'active@example.com',
+        name: 'Active User',
+        isActive: true,
+        organizationId: orgId,
+        save,
+      });
+
+      await service.forgotPassword({ email: 'active@example.com' } as any);
+
+      expect(resendAdminInvite).not.toHaveBeenCalled();
+      expect(sendPasswordResetEmail).toHaveBeenCalled();
+    });
+
+    it('does not reactivate a deactivated or deleted user through setup', async () => {
+      for (const extra of [{}, { isDeleted: true, setupTokenExpires: new Date() }]) {
+        await buildModule({
+          _id: new Types.ObjectId(),
+          email: 'gone@example.com',
+          name: 'Gone User',
+          isActive: false,
+          organizationId: orgId,
+          save,
+          ...extra,
+        });
+
+        await service.forgotPassword({ email: 'gone@example.com' } as any);
+
+        expect(resendAdminInvite).not.toHaveBeenCalled();
       }
     });
   });

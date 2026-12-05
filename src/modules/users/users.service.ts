@@ -408,11 +408,13 @@ export class UsersService {
    * Resend the admin setup invitation: regenerate the token, reset the
    * expiry to 72h from now, and send a fresh email. Only works for users
    * that are still pending (isActive=false AND have a setupTokenExpires).
+   * Without an inviter (the user asked for it via "forgot password") the email
+   * says "En administrator".
    */
   async resendAdminInvite(
     organizationId: string,
     targetUserId: string,
-    inviterUserId: string,
+    inviterUserId?: string,
   ): Promise<void> {
     const user = await this.userModel
       .findOne({
@@ -442,7 +444,7 @@ export class UsersService {
     await user.save();
 
     this.logger.log(
-      `Admin invitation resent: ${user.email} by ${inviterUserId}`,
+      `Admin invitation resent: ${user.email} by ${inviterUserId ?? "the user (forgot password)"}`,
     );
 
     this.sendAdminSetupEmailSafe(user, plainToken, inviterUserId);
@@ -454,12 +456,12 @@ export class UsersService {
   private async sendAdminSetupEmailSafe(
     user: UserDocument,
     plainToken: string,
-    inviterUserId: string,
+    inviterUserId?: string,
   ): Promise<void> {
     try {
       const [organization, inviter] = await Promise.all([
         this.organizationModel.findById(user.organizationId),
-        this.userModel.findById(inviterUserId),
+        inviterUserId ? this.userModel.findById(inviterUserId) : null,
       ]);
       const frontendUrl =
         this.configService.get<string>("frontendUrl") || "";
