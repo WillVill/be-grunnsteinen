@@ -19,6 +19,7 @@ import { Building, BuildingDocument } from '../buildings/schemas/building.schema
 import { EmailService } from '../../shared/services/email.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { TenantProfilesService } from '../tenant-profiles/tenant-profiles.service';
+import { UsersService } from '../users/users.service';
 import {
   RegisterDto,
   LoginDto,
@@ -66,6 +67,7 @@ export class AuthService {
     private readonly emailService: EmailService,
     private readonly invitationsService: InvitationsService,
     private readonly tenantProfilesService: TenantProfilesService,
+    private readonly usersService: UsersService,
   ) {}
 
   /**
@@ -279,11 +281,24 @@ export class AuthService {
 
     const user = await this.userModel
       .findOne({ email: email.toLowerCase() })
-      .select('+passwordResetToken +passwordResetExpires');
+      .select('+passwordResetToken +passwordResetExpires +setupTokenExpires');
 
     // Always return success to prevent email enumeration
     if (!user) {
       this.logger.log(`Password reset requested for non-existent email: ${email}`);
+      return;
+    }
+
+    // An admin who never finished account setup is inactive, so a new password would
+    // still not let them log in. Send a fresh setup link instead (even if the old one
+    // expired); setup sets the password and activates the account.
+    if (!user.isActive && !user.isDeleted && user.setupTokenExpires) {
+      this.logger.log(`Password reset requested for pending setup, resending invitation: ${user.email}`);
+      await this.usersService
+        .resendAdminInvite(user.organizationId.toString(), user._id.toString())
+        .catch((error) => {
+          this.logger.error(`Failed to resend setup invitation to ${user.email}`, error);
+        });
       return;
     }
 
