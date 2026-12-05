@@ -93,3 +93,33 @@ describe('EmailService.sendPasswordChangedEmail', () => {
     expect(msg.html).not.toContain('Password');
   });
 });
+
+describe('EmailService.sendBookingConfirmation', () => {
+  const send = sgMail.send as unknown as jest.Mock;
+  const config = { get: (key: string) => (key === 'sendgrid.apiKey' ? 'SG.test' : 'x') } as unknown as ConfigService;
+  const user = { _id: '507f1f77bcf86cd799439011', email: 'kari@example.com', firstName: 'Kari', lastName: 'N' };
+  const booking = { _id: 'b1', resource: { name: 'Selskapslokalet' }, startTime: new Date(), endTime: new Date() };
+
+  beforeEach(() => send.mockReset().mockResolvedValue([{ statusCode: 202, headers: {} }]));
+
+  it('defaults to "Booking bekreftet" with the manage line and link', async () => {
+    await new EmailService(config).sendBookingConfirmation(user, booking);
+    const msg = send.mock.calls[0][0];
+    expect(msg.subject).toBe('Booking bekreftet: Selskapslokalet');
+    expect(msg.html).toContain('Trenger du å gjøre endringer?');
+    expect(msg.html).toContain('/bookings/b1');
+  });
+
+  it('uses the given heading and note, and can leave out the link', async () => {
+    await new EmailService(config).sendBookingConfirmation(user, booking, {
+      heading: 'Booking godkjent',
+      note: 'Frist for avbestilling er 48 timer <før>',
+      showBookingLink: false,
+    });
+    const msg = send.mock.calls[0][0];
+    expect(msg.subject).toBe('Booking godkjent: Selskapslokalet');
+    expect(msg.html).toContain('Frist for avbestilling er 48 timer &lt;før&gt;');
+    expect(msg.html).not.toContain('/bookings/b1');
+    expect(msg.html).not.toContain('Trenger du å gjøre endringer?');
+  });
+});

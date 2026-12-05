@@ -128,19 +128,41 @@ isRecurring, recurringPattern
 #### `resources`
 ```
 organizationId → organizations, buildingId → buildings?, isOrganizationWide
-name, type: GUEST_APARTMENT | COMMON_AREA | PARKING | EQUIPMENT
+name, type: selskapslokale | samlingen | gjestevaerelser | utstyr
 description, imageUrls[], pricePerDay, pricePerHour, currency, rules
 minBookingHours, maxBookingDays, requiresApproval, isActive
 availableDays[] (0-6), availableTimeStart, availableTimeEnd (HH:MM)
 ```
+
+The approval text a resident gets depends on the type: selskapslokale/samlingen use the
+"selskapsrommet" wording, gjestevaerelser "gjesterommet" (rental agreement with the house host,
+48-hour cancellation deadline); see `bookings/approval-message.ts`.
+
+#### `resourceblocks`
+```
+organizationId → organizations, resourceId → resources
+startDay, endDay (YYYY-MM-DD, Oslo, inclusive), reason (admin-only), createdBy → users
+Index: (resourceId, startDay, endDay)
+```
+
+Days the house host marks a resource unavailable. Whole days stored as strings so they never
+shift with time zones. `GET /resources/:id/calendar` returns blocks plus pending/confirmed
+bookings; residents get dates and status only.
 
 #### `bookings`
 ```
 organizationId → organizations, resourceId → resources, buildingId → buildings, userId → users
 startDate, endDate, status: PENDING | CONFIRMED | CANCELLED | COMPLETED
 totalPrice, currency, notes, adminNotes, cancelledAt, cancelledBy → users, cancellationReason
+createdBy → users? (house host who booked for a tenant), tenantProfileId → tenantprofiles?, bookedForName?
 Index: (resourceId, startDate, endDate, status)
 ```
+
+A pending request holds its dates like a confirmed booking (`DATE_HOLDING_STATUSES`), and no
+booking may touch a blocked day. `POST /bookings/for-tenant` (board/admin) books for a tenant,
+confirmed at once. For an unregistered tenant the booking sits on the host's account
+(`userId` = host) with `tenantProfileId` + `bookedForName`; such bookings are left out of the
+host's own list and of reminders.
 
 #### `groups`
 ```

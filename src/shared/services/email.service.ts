@@ -253,19 +253,19 @@ export class EmailService {
   }
 
   /**
-   * `approvalNote` (set when the house host approves a request) replaces the closing
-   * line with the practical information about the rental agreement and cancellation.
+   * Booking confirmation. With `note` (an approval or a booking the house host made),
+   * the note replaces the closing line; `heading` defaults to "Booking bekreftet".
+   * `showBookingLink: false` for recipients without an account.
    */
   async sendBookingConfirmation(
     user: EmailUser,
     booking: EmailBooking,
-    approvalNote?: string,
-    showBookingLink = true,
+    options: { heading?: string; note?: string; showBookingLink?: boolean } = {},
   ): Promise<void> {
-    const heading = approvalNote ? "Booking godkjent" : "Booking bekreftet";
+    const { heading = "Booking bekreftet", note, showBookingLink = true } = options;
     const subject = `${heading}: ${booking.resource.name}`;
-    const closing = approvalNote
-      ? `<p>${escapeHtml(approvalNote)}</p>`
+    const closing = note
+      ? `<p>${escapeHtml(note)}</p>`
       : "<p>Trenger du å gjøre endringer? Du kan administrere bookingen din via lenken over.</p>";
     const content = `
       ${renderH1(heading)}

@@ -277,7 +277,7 @@ export class BookingsService {
         lastName: tenantUser.name.split(' ').slice(1).join(' ') || '',
       };
       await this.emailService
-        .sendBookingConfirmation(emailUser, emailBooking, text.message)
+        .sendBookingConfirmation(emailUser, emailBooking, { heading: text.title, note: text.message })
         .catch((error) => this.logger.error('Failed to send host booking email', error));
       await this.notificationService
         .createNotification(
@@ -296,8 +296,7 @@ export class BookingsService {
         .sendBookingConfirmation(
           { _id: '', email: profile.email, firstName: profile.firstName, lastName: profile.lastName ?? '' },
           emailBooking,
-          text.message,
-          false,
+          { heading: text.title, note: text.message, showBookingLink: false },
         )
         .catch((error) => this.logger.error('Failed to send host booking email', error));
     }
@@ -550,7 +549,7 @@ export class BookingsService {
             startTime: booking.startDate,
             endTime: booking.endDate,
           },
-          approval.message,
+          { heading: approval.title, note: approval.message },
         )
         .catch((error) => {
           this.logger.error('Failed to send approval email', error);

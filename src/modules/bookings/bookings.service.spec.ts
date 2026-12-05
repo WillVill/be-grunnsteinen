@@ -192,7 +192,7 @@ describe('BookingsService organisation scoping', () => {
       false,
       expect.anything(),
     );
-    expect(sendBookingConfirmation).toHaveBeenCalledWith(expect.anything(), expect.anything(), expected);
+    expect(sendBookingConfirmation).toHaveBeenCalledWith(expect.anything(), expect.anything(), { heading: 'Booking godkjent', note: expected });
   });
 
   describe('host books for a tenant', () => {
@@ -226,8 +226,11 @@ describe('BookingsService organisation scoping', () => {
       expect(sendBookingConfirmation).toHaveBeenCalledWith(
         expect.objectContaining({ _id: '', email: 'ola@example.com' }),
         expect.anything(),
-        expect.stringContaining('Husvert har booket selskapsrommet for deg (12. desember 2026).'),
-        false,
+        {
+          heading: 'Booking bekreftet',
+          note: expect.stringContaining('Husvert har booket selskapsrommet for deg (12. desember 2026).'),
+          showBookingLink: false,
+        },
       );
       expect(createNotification).not.toHaveBeenCalled();
     });
