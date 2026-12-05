@@ -152,8 +152,8 @@ export class BookingsService {
           .createNotification(
             userId,
             NotificationType.BOOKING_CONFIRMED,
-            'Booking venter på godkjenning',
-            `Bookingen din av «${resource.name}» venter på godkjenning`,
+            'Forespørsel mottatt',
+            `Vi har mottatt bookingforespørselen din for «${resource.name}». Bookingen er først bekreftet når husvert har godkjent forespørselen din.`,
             `/bookings/${booking._id}`,
             false,
             emailUser,
