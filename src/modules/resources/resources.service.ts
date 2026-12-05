@@ -41,6 +41,7 @@ export interface CalendarBooking {
   isMine: boolean;
   id?: string;
   userName?: string;
+  bookedForName?: string;
 }
 
 /** A blocked day range. Admins also get the internal reason. */
@@ -445,9 +446,13 @@ export class ResourcesService {
           start: booking.startDate,
           end: booking.endDate,
           status: booking.status,
-          isMine: bookerId === viewer.userId,
+          isMine: bookerId === viewer.userId && !booking.bookedForName,
           ...(viewer.isBoard
-            ? { id: booking._id.toString(), userName: (user as { name?: string })?.name }
+            ? {
+                id: booking._id.toString(),
+                userName: (user as { name?: string })?.name,
+                ...(booking.bookedForName ? { bookedForName: booking.bookedForName } : {}),
+              }
             : {}),
         };
       }),

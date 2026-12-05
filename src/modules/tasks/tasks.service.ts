@@ -69,6 +69,9 @@ export class TasksService {
             $gte: now,
             $lte: tomorrow,
           },
+          // Bookings the host made for an unregistered tenant sit on the host's account;
+          // the tenant has no app to be reminded in.
+          bookedForName: { $exists: false },
         })
         .populate('resourceId', 'name')
         .exec();

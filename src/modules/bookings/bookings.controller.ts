@@ -22,6 +22,7 @@ import {
 import { BookingsService } from './bookings.service';
 import {
   CreateBookingDto,
+  CreateHostBookingDto,
   UpdateBookingDto,
   CancelBookingDto,
   BookingQueryDto,
@@ -62,6 +63,27 @@ export class BookingsController {
       user.organizationId,
       createBookingDto,
     );
+  }
+
+  @Post('for-tenant')
+  @UseGuards(RolesGuard)
+  @Roles('board', 'admin')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Book on behalf of a tenant (Board/Admin only)',
+    description:
+      'For tenants who do not use the app. Give userId (registered) or tenantProfileId (registered or not). The booking is confirmed straight away.',
+  })
+  @ApiBody({ type: CreateHostBookingDto })
+  @ApiResponse({ status: 201, description: 'Booking created', type: BookingResponseDto })
+  @ApiResponse({ status: 400, description: 'Invalid input or resource unavailable' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Resource or tenant not found' })
+  async createForTenant(
+    @CurrentUser() user: CurrentUserData,
+    @Body() dto: CreateHostBookingDto,
+  ) {
+    return this.bookingsService.createForTenant(user.userId, user.organizationId, dto);
   }
 
   @Get()

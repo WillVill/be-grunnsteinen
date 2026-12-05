@@ -53,3 +53,24 @@ export function approvalMessage(
       'Frist for avbestilling er 48 timer før leieperioden starter.',
   };
 }
+
+/** Text for a booking the house host made on a tenant's behalf. */
+export function hostBookingMessage(
+  resource: { name: string; type?: ResourceType | string },
+  start: Date,
+  end: Date,
+): { title: string; message: string } {
+  const dates = formatBookingDates(start, end);
+  const room = approvalRoomName(resource.type);
+  if (!room) {
+    return { title: 'Booking bekreftet', message: `Husvert har booket «${resource.name}» for deg (${dates}).` };
+  }
+  const place = room === 'selskapsrommet' ? 'lokalet' : 'gjesterommet';
+  return {
+    title: 'Booking bekreftet',
+    message:
+      `Husvert har booket ${room} for deg (${dates}). ` +
+      `Før du får tilgang til ${place} skal det inngås en leieavtale sammen med husvert. ` +
+      'Frist for avbestilling er 48 timer før leieperioden starter.',
+  };
+}

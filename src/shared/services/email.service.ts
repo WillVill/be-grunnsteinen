@@ -260,6 +260,7 @@ export class EmailService {
     user: EmailUser,
     booking: EmailBooking,
     approvalNote?: string,
+    showBookingLink = true,
   ): Promise<void> {
     const heading = approvalNote ? "Booking godkjent" : "Booking bekreftet";
     const subject = `${heading}: ${booking.resource.name}`;
@@ -276,7 +277,7 @@ export class EmailService {
         <p style="margin:6px 0;"><strong>Tid:</strong> ${this.formatTime(booking.startTime)} – ${this.formatTime(booking.endTime)}</p>
       `)}
       ${closing}
-      ${renderButton("Se booking", `${this.frontendUrl}/bookings/${booking._id}`)}
+      ${showBookingLink ? renderButton("Se booking", `${this.frontendUrl}/bookings/${booking._id}`) : ""}
     `;
 
     await this.sendEmail(

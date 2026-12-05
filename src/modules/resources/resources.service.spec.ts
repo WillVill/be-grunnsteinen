@@ -171,6 +171,14 @@ describe('ResourcesService organisation scoping', () => {
       expect(calendar.blocks).toEqual([{ id: blocks[0]._id.toString(), startDay: '2026-12-24', endDay: '2026-12-26' }]);
     });
 
+    it('names the unregistered tenant on a host booking, and it is not the host\'s own', async () => {
+      bookings[0].bookedForName = 'Ola Hansen';
+      const asHost = await service.getCalendar(resourceId, orgId, '2026-12-01', '2026-12-31', { userId: me.toString(), isBoard: true });
+      expect(asHost.bookings[0]).toEqual(expect.objectContaining({ bookedForName: 'Ola Hansen', isMine: false }));
+      const asResident = await service.getCalendar(resourceId, orgId, '2026-12-01', '2026-12-31', { userId: 'x', isBoard: false });
+      expect(asResident.bookings[0].bookedForName).toBeUndefined();
+    });
+
     it('shows admins the booking id, booker and block reason', async () => {
       const calendar = await service.getCalendar(resourceId, orgId, '2026-12-01', '2026-12-31', { userId: 'x', isBoard: true });
       expect(calendar.bookings[1]).toEqual(expect.objectContaining({ id: bookings[1]._id.toString(), userName: 'Nabo' }));

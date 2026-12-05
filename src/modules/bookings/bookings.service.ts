@@ -13,13 +13,18 @@ import {
   ResourceBlock,
   ResourceBlockDocument,
 } from '../resources/schemas/resource-block.schema';
-import { approvalMessage } from './approval-message';
+import { approvalMessage, hostBookingMessage } from './approval-message';
+import {
+  TenantProfile,
+  TenantProfileDocument,
+} from '../tenant-profiles/schemas/tenant-profile.schema';
 import {
   DATE_HOLDING_STATUSES,
   blocksOverlappingFilter,
 } from '../resources/resource-calendar';
 import { User, UserDocument, UserRole, isBoardOrAbove } from '../users/schemas/user.schema';
 import {
+  CreateHostBookingDto,
   CreateBookingDto,
   UpdateBookingDto,
   CancelBookingDto,
@@ -48,6 +53,8 @@ export class BookingsService {
     private readonly userModel: Model<UserDocument>,
     @InjectModel(ResourceBlock.name)
     private readonly blockModel: Model<ResourceBlockDocument>,
+    @InjectModel(TenantProfile.name)
+    private readonly tenantProfileModel: Model<TenantProfileDocument>,
     private readonly notificationService: NotificationService,
     private readonly emailService: EmailService,
     private readonly conceptsService: ConceptsService,
@@ -176,6 +183,130 @@ export class BookingsService {
     }
 
     return populatedBooking!;
+  }
+
+  /**
+   * The house host books a resource for a tenant (board/admin). Confirmed straight away.
+   * A registered tenant gets the booking on their own account; for an unregistered tenant
+   * (a tenant profile without a user) it is stored on the host's account with
+   * `tenantProfileId` and `bookedForName`, and the tenant is emailed if the profile has
+   * an address.
+   */
+  async createForTenant(
+    hostId: string,
+    orgId: string,
+    dto: CreateHostBookingDto,
+  ): Promise<BookingDocument> {
+    if (!!dto.userId === !!dto.tenantProfileId) {
+      throw new BadRequestException('Give exactly one of userId and tenantProfileId');
+    }
+
+    const resource = await findInOrg(this.resourceModel, dto.resourceId, orgId, null, 'Resource');
+    if (!resource) {
+      throw new NotFoundException('Resource not found');
+    }
+    if (!resource.isActive) {
+      throw new BadRequestException('Resource is not active');
+    }
+
+    // Resolve who the booking is for.
+    let tenantUser: UserDocument | null = null;
+    let profile: TenantProfileDocument | null = null;
+    if (dto.tenantProfileId) {
+      profile = await findInOrg(this.tenantProfileModel, dto.tenantProfileId, orgId, null, 'TenantProfile');
+      if (!profile) {
+        throw new NotFoundException('Tenant not found');
+      }
+    }
+    const tenantUserId = dto.userId ?? profile?.userId?.toString();
+    if (tenantUserId) {
+      tenantUser = await this.userModel.findOne({
+        _id: new Types.ObjectId(tenantUserId),
+        organizationId: new Types.ObjectId(orgId),
+        isActive: true,
+        isDeleted: { $ne: true },
+      });
+      if (!tenantUser && dto.userId) {
+        throw new NotFoundException('Tenant not found');
+      }
+    }
+
+    const isAvailable = await this.checkAvailability(dto.resourceId, dto.startDate, dto.endDate);
+    if (!isAvailable) {
+      throw new BadRequestException('Resource is not available for the selected dates');
+    }
+
+    const bookedForName = !tenantUser && profile
+      ? [profile.firstName, profile.lastName].filter(Boolean).join(' ')
+      : undefined;
+
+    const booking = await this.bookingModel.create({
+      organizationId: new Types.ObjectId(orgId),
+      resourceId: resource._id,
+      ...(resource.buildingId ? { buildingId: resource.buildingId } : {}),
+      ...(resource.conceptId ? { conceptId: resource.conceptId } : {}),
+      userId: tenantUser ? tenantUser._id : new Types.ObjectId(hostId),
+      createdBy: new Types.ObjectId(hostId),
+      ...(profile ? { tenantProfileId: profile._id } : {}),
+      ...(bookedForName ? { bookedForName } : {}),
+      startDate: dto.startDate,
+      endDate: dto.endDate,
+      status: BookingStatus.CONFIRMED,
+      totalPrice: this.calculatePrice(resource, dto.startDate, dto.endDate),
+      currency: resource.currency,
+      notes: dto.notes,
+    });
+
+    this.logger.log(
+      `Booking ${booking._id} made by host ${hostId} for ${tenantUser ? `user ${tenantUser._id}` : `tenant profile ${profile?._id}`}`,
+    );
+
+    const text = hostBookingMessage(resource, dto.startDate, dto.endDate);
+    const emailBooking = {
+      _id: booking._id.toString(),
+      resource: { name: resource.name },
+      startTime: dto.startDate,
+      endTime: dto.endDate,
+    };
+
+    if (tenantUser) {
+      const emailUser: EmailUser = {
+        _id: tenantUser._id.toString(),
+        email: tenantUser.email,
+        firstName: tenantUser.name.split(' ')[0],
+        lastName: tenantUser.name.split(' ').slice(1).join(' ') || '',
+      };
+      await this.emailService
+        .sendBookingConfirmation(emailUser, emailBooking, text.message)
+        .catch((error) => this.logger.error('Failed to send host booking email', error));
+      await this.notificationService
+        .createNotification(
+          tenantUser._id.toString(),
+          NotificationType.BOOKING_CONFIRMED,
+          text.title,
+          text.message,
+          `/bookings/${booking._id}`,
+          false,
+          emailUser,
+        )
+        .catch((error) => this.logger.error('Failed to create host booking notification', error));
+    } else if (profile?.email) {
+      // No account: no preferences link and no "Se booking" button they could not open.
+      await this.emailService
+        .sendBookingConfirmation(
+          { _id: '', email: profile.email, firstName: profile.firstName, lastName: profile.lastName ?? '' },
+          emailBooking,
+          text.message,
+          false,
+        )
+        .catch((error) => this.logger.error('Failed to send host booking email', error));
+    }
+
+    return this.bookingModel
+      .findById(booking._id)
+      .populate('resourceId', 'name type')
+      .populate('userId', 'name email')
+      .exec() as Promise<BookingDocument>;
   }
 
   /**
@@ -319,6 +450,9 @@ export class BookingsService {
     const filter: QueryFilter<BookingDocument> = {
       organizationId: new Types.ObjectId(orgId),
       userId: new Types.ObjectId(userId),
+      // Bookings the host made for an unregistered tenant sit on the host's account
+      // but are not the host's own.
+      bookedForName: { $exists: false },
     };
 
     if (resourceId) {
