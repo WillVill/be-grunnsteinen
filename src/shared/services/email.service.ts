@@ -252,13 +252,22 @@ export class EmailService {
     );
   }
 
+  /**
+   * `approvalNote` (set when the house host approves a request) replaces the closing
+   * line with the practical information about the rental agreement and cancellation.
+   */
   async sendBookingConfirmation(
     user: EmailUser,
     booking: EmailBooking,
+    approvalNote?: string,
   ): Promise<void> {
-    const subject = `Booking bekreftet: ${booking.resource.name}`;
+    const heading = approvalNote ? "Booking godkjent" : "Booking bekreftet";
+    const subject = `${heading}: ${booking.resource.name}`;
+    const closing = approvalNote
+      ? `<p>${escapeHtml(approvalNote)}</p>`
+      : "<p>Trenger du å gjøre endringer? Du kan administrere bookingen din via lenken over.</p>";
     const content = `
-      ${renderH1("Booking bekreftet")}
+      ${renderH1(heading)}
       <p>Hei ${user.firstName},</p>
       <p>Bookingen din er bekreftet:</p>
       ${renderInfoBox(`
@@ -266,8 +275,8 @@ export class EmailService {
         <p style="margin:6px 0;"><strong>Dato:</strong> ${this.formatDate(booking.startTime)}</p>
         <p style="margin:6px 0;"><strong>Tid:</strong> ${this.formatTime(booking.startTime)} – ${this.formatTime(booking.endTime)}</p>
       `)}
+      ${closing}
       ${renderButton("Se booking", `${this.frontendUrl}/bookings/${booking._id}`)}
-      <p>Trenger du å gjøre endringer? Du kan administrere bookingen din via lenken over.</p>
     `;
 
     await this.sendEmail(

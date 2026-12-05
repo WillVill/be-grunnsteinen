@@ -36,6 +36,9 @@ describe('BookingsService organisation scoping', () => {
   let bookingCreate: jest.Mock;
   let resourceFindOne: jest.Mock;
   let blockFindOne: jest.Mock;
+  let resourceFindById: jest.Mock;
+  let createNotification: jest.Mock;
+  let sendBookingConfirmation: jest.Mock;
   let booking: any;
 
   /** Records only exist in `orgId`: findOne honours the organisation like Mongo would. */
@@ -54,6 +57,9 @@ describe('BookingsService organisation scoping', () => {
       save: jest.fn(),
     };
     blockFindOne = jest.fn().mockResolvedValue(null);
+    resourceFindById = jest.fn().mockResolvedValue(null);
+    createNotification = jest.fn().mockResolvedValue(null);
+    sendBookingConfirmation = jest.fn().mockResolvedValue(undefined);
     bookingFindOne = jest.fn(inOrg(() => booking));
     bookingFindOneAndUpdate = jest.fn(() => query(booking));
     bookingCreate = jest.fn();
@@ -71,11 +77,11 @@ describe('BookingsService organisation scoping', () => {
             create: bookingCreate,
           },
         },
-        { provide: getModelToken(Resource.name), useValue: { findOne: resourceFindOne, findById: jest.fn().mockResolvedValue(null) } },
+        { provide: getModelToken(Resource.name), useValue: { findOne: resourceFindOne, findById: resourceFindById } },
         { provide: getModelToken(ResourceBlock.name), useValue: { findOne: blockFindOne } },
-        { provide: getModelToken(User.name), useValue: { findById: jest.fn().mockResolvedValue({ role: UserRole.ADMIN }) } },
-        { provide: NotificationService, useValue: {} },
-        { provide: EmailService, useValue: {} },
+        { provide: getModelToken(User.name), useValue: { findById: jest.fn().mockResolvedValue({ _id: new Types.ObjectId(), role: UserRole.ADMIN, name: 'Kari Nordmann', email: 'kari@example.com' }) } },
+        { provide: NotificationService, useValue: { createNotification } },
+        { provide: EmailService, useValue: { sendBookingConfirmation } },
         { provide: ConceptsService, useValue: {} },
       ],
     }).compile();
@@ -160,5 +166,22 @@ describe('BookingsService organisation scoping', () => {
       blockFindOne.mockResolvedValue({ startDay: '2026-12-12', endDay: '2026-12-20' });
       await expect(service.checkAvailability(resourceId, booking.startDate, booking.endDate)).resolves.toBe(false);
     });
+  });
+
+  it('approval sends the guest room text in-app, by push and by email (once)', async () => {
+    resourceFindById.mockResolvedValue({ name: 'Gjesterom 1', type: 'gjestevaerelser' });
+    await service.approve(bookingId, adminId, orgId);
+
+    const expected = expect.stringContaining('Din forespørsel om booking av gjesterommet (10.–12. desember 2026) er godkjent.');
+    expect(createNotification).toHaveBeenCalledWith(
+      booking.userId.toString(),
+      expect.anything(),
+      'Booking godkjent',
+      expected,
+      `/bookings/${bookingId}`,
+      false,
+      expect.anything(),
+    );
+    expect(sendBookingConfirmation).toHaveBeenCalledWith(expect.anything(), expect.anything(), expected);
   });
 });

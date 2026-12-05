@@ -13,6 +13,7 @@ import {
   ResourceBlock,
   ResourceBlockDocument,
 } from '../resources/schemas/resource-block.schema';
+import { approvalMessage } from './approval-message';
 import {
   DATE_HOLDING_STATUSES,
   blocksOverlappingFilter,
@@ -402,14 +403,21 @@ export class BookingsService {
         lastName: user.name.split(' ').slice(1).join(' ') || '',
       };
 
-      // Send confirmation email
+      const approval = approvalMessage(resource, booking.startDate, booking.endDate);
+
+      // The confirmation email carries the full approval text; it is transactional, so it
+      // is sent whatever the email preferences say.
       await this.emailService
-        .sendBookingConfirmation(emailUser, {
-          _id: booking._id.toString(),
-          resource: { name: resource.name },
-          startTime: booking.startDate,
-          endTime: booking.endDate,
-        })
+        .sendBookingConfirmation(
+          emailUser,
+          {
+            _id: booking._id.toString(),
+            resource: { name: resource.name },
+            startTime: booking.startDate,
+            endTime: booking.endDate,
+          },
+          approval.message,
+        )
         .catch((error) => {
           this.logger.error('Failed to send approval email', error);
         });
@@ -419,10 +427,11 @@ export class BookingsService {
         .createNotification(
           booking.userId.toString(),
           NotificationType.BOOKING_CONFIRMED,
-          'Booking godkjent',
-          `Bookingen din av «${resource.name}» er godkjent`,
+          approval.title,
+          approval.message,
           `/bookings/${bookingId}`,
-          true,
+          // In-app and push only: the email above already says the same.
+          false,
           emailUser,
         )
         .catch((error) => {

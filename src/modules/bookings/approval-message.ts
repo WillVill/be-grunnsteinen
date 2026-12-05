@@ -1,0 +1,55 @@
+import { formatInTimeZone } from 'date-fns-tz';
+import { nb } from 'date-fns/locale';
+import { ResourceType } from '../resources/schemas/resource.schema';
+import { osloDaysTouched } from '../resources/resource-calendar';
+
+const OSLO_TZ = 'Europe/Oslo';
+
+/** How Grunnsteinen names the room in its approval texts; null for rooms without a rental agreement. */
+export function approvalRoomName(type: ResourceType | string | undefined): 'selskapsrommet' | 'gjesterommet' | null {
+  switch (type) {
+    case ResourceType.SELSKAPSLOKALE:
+    case ResourceType.SAMLINGEN:
+      return 'selskapsrommet';
+    case ResourceType.GJESTEVAERELSER:
+      return 'gjesterommet';
+    default:
+      return null;
+  }
+}
+
+/**
+ * The booked days in Oslo time, Norwegian: "12. desember 2026", "12.–14. desember 2026",
+ * "28. november – 2. desember 2026", "30. desember 2026 – 2. januar 2027".
+ */
+export function formatBookingDates(start: Date, end: Date): string {
+  const { firstDay, lastDay } = osloDaysTouched(new Date(start), new Date(end));
+  const first = new Date(start);
+  const last = new Date(Math.max(new Date(end).getTime() - 1, first.getTime()));
+  const fmt = (d: Date, pattern: string) => formatInTimeZone(d, OSLO_TZ, pattern, { locale: nb });
+  if (firstDay === lastDay) return fmt(first, 'd. MMMM yyyy');
+  if (firstDay.slice(0, 7) === lastDay.slice(0, 7)) return `${fmt(first, 'd.')}–${fmt(last, 'd. MMMM yyyy')}`;
+  if (firstDay.slice(0, 4) === lastDay.slice(0, 4)) return `${fmt(first, 'd. MMMM')} – ${fmt(last, 'd. MMMM yyyy')}`;
+  return `${fmt(first, 'd. MMMM yyyy')} – ${fmt(last, 'd. MMMM yyyy')}`;
+}
+
+/** Notification and email text for an approved booking request (wording from Grunnsteinen, 2026-12). */
+export function approvalMessage(
+  resource: { name: string; type?: ResourceType | string },
+  start: Date,
+  end: Date,
+): { title: string; message: string } {
+  const dates = formatBookingDates(start, end);
+  const room = approvalRoomName(resource.type);
+  if (!room) {
+    return { title: 'Booking godkjent', message: `Bookingen din av «${resource.name}» (${dates}) er godkjent.` };
+  }
+  const place = room === 'selskapsrommet' ? 'lokalet' : 'gjesterommet';
+  return {
+    title: 'Booking godkjent',
+    message:
+      `Din forespørsel om booking av ${room} (${dates}) er godkjent. ` +
+      `Før du får tilgang til ${place} skal det inngås en leieavtale sammen med husvert. ` +
+      'Frist for avbestilling er 48 timer før leieperioden starter.',
+  };
+}
