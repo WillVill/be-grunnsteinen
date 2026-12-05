@@ -88,6 +88,21 @@ export class Booking {
 
   @Prop({ trim: true })
   cancellationReason?: string;
+
+  /** The house host who made the booking on a tenant's behalf (absent when the tenant booked). */
+  @Prop({ type: Types.ObjectId, ref: 'User' })
+  createdBy?: Types.ObjectId;
+
+  /** The tenant profile the host booked for, when the tenant is not registered in the app. */
+  @Prop({ type: Types.ObjectId, ref: 'TenantProfile' })
+  tenantProfileId?: Types.ObjectId;
+
+  /**
+   * Name of the unregistered tenant the host booked for. Such a booking is stored on the
+   * host's account (`userId`), since the tenant has none.
+   */
+  @Prop({ trim: true })
+  bookedForName?: string;
 }
 
 export const BookingSchema = SchemaFactory.createForClass(Booking);

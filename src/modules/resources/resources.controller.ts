@@ -34,7 +34,10 @@ import {
   UpdateResourceDto,
   ResourceQueryDto,
   ResourceResponseDto,
+  CreateResourceBlockDto,
+  ResourceCalendarQueryDto,
 } from './dto';
+import { isBoardOrAbove } from '../users/schemas/user.schema';
 import { CurrentUser, CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -139,6 +142,58 @@ export class ResourcesController {
     }
 
     return this.resourcesService.getAvailability(id, user.organizationId, start, end);
+  }
+
+  @Get(':id/calendar')
+  @ApiOperation({
+    summary: 'Bookings and blocked days for a resource (calendar view)',
+    description:
+      'Pending and confirmed bookings both hold their dates. Residents see only start, end, status and whether a booking is theirs; board/admin also get booking id, booker name and block reason.',
+  })
+  @ApiResponse({ status: 200, description: '{ bookings: [...], blocks: [...] }' })
+  @ApiResponse({ status: 400, description: 'Invalid date range' })
+  @ApiResponse({ status: 404, description: 'Resource not found' })
+  async getCalendar(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id') id: string,
+    @Query() query: ResourceCalendarQueryDto,
+  ) {
+    return this.resourcesService.getCalendar(id, user.organizationId, query.start, query.end, {
+      userId: user.userId,
+      isBoard: isBoardOrAbove(user.role),
+    });
+  }
+
+  @Post(':id/blocks')
+  @UseGuards(RolesGuard)
+  @Roles('board', 'admin')
+  @ApiOperation({ summary: 'Mark days as unavailable (Board/Admin only)' })
+  @ApiResponse({ status: 201, description: 'Block created' })
+  @ApiResponse({ status: 400, description: 'Invalid range, or a confirmed booking falls in it' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Resource not found' })
+  async createBlock(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id') id: string,
+    @Body() dto: CreateResourceBlockDto,
+  ) {
+    return this.resourcesService.createBlock(id, user.organizationId, user.userId, dto);
+  }
+
+  @Delete(':id/blocks/:blockId')
+  @UseGuards(RolesGuard)
+  @Roles('board', 'admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Remove a block (Board/Admin only)' })
+  @ApiResponse({ status: 204, description: 'Block removed' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Block not found' })
+  async deleteBlock(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id') id: string,
+    @Param('blockId') blockId: string,
+  ) {
+    await this.resourcesService.deleteBlock(id, blockId, user.organizationId);
   }
 
   @Patch(':id')

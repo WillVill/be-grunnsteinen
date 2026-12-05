@@ -252,13 +252,23 @@ export class EmailService {
     );
   }
 
+  /**
+   * Booking confirmation. With `note` (an approval or a booking the house host made),
+   * the note replaces the closing line; `heading` defaults to "Booking bekreftet".
+   * `showBookingLink: false` for recipients without an account.
+   */
   async sendBookingConfirmation(
     user: EmailUser,
     booking: EmailBooking,
+    options: { heading?: string; note?: string; showBookingLink?: boolean } = {},
   ): Promise<void> {
-    const subject = `Booking bekreftet: ${booking.resource.name}`;
+    const { heading = "Booking bekreftet", note, showBookingLink = true } = options;
+    const subject = `${heading}: ${booking.resource.name}`;
+    const closing = note
+      ? `<p>${escapeHtml(note)}</p>`
+      : "<p>Trenger du å gjøre endringer? Du kan administrere bookingen din via lenken over.</p>";
     const content = `
-      ${renderH1("Booking bekreftet")}
+      ${renderH1(heading)}
       <p>Hei ${user.firstName},</p>
       <p>Bookingen din er bekreftet:</p>
       ${renderInfoBox(`
@@ -266,8 +276,8 @@ export class EmailService {
         <p style="margin:6px 0;"><strong>Dato:</strong> ${this.formatDate(booking.startTime)}</p>
         <p style="margin:6px 0;"><strong>Tid:</strong> ${this.formatTime(booking.startTime)} – ${this.formatTime(booking.endTime)}</p>
       `)}
-      ${renderButton("Se booking", `${this.frontendUrl}/bookings/${booking._id}`)}
-      <p>Trenger du å gjøre endringer? Du kan administrere bookingen din via lenken over.</p>
+      ${closing}
+      ${showBookingLink ? renderButton("Se booking", `${this.frontendUrl}/bookings/${booking._id}`) : ""}
     `;
 
     await this.sendEmail(
