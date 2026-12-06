@@ -471,14 +471,34 @@ export class BuildingsService {
     totalResidents: number;
     registeredResidents: number;
     unregisteredResidents: number;
+    totalApartments: number;
+    occupiedApartments: number;
   }> {
     // Verify building exists, belongs to organization, and user has access
     await this.findOne(user, buildingId);
 
     const buildingObjectId = new Types.ObjectId(buildingId);
+    const apartmentScope = {
+      buildingId: buildingObjectId,
+      organizationId: new Types.ObjectId(user.organizationId),
+      isActive: { $ne: false },
+    };
+    // An apartment is lived in when it has a registered user or anyone in the tenant
+    // register, registered or not (most residents never sign up).
+    const apartmentsWithProfiles = await this.tenantProfileModel.distinct("apartmentId", {
+      buildingId: buildingObjectId,
+      organizationId: new Types.ObjectId(user.organizationId),
+    });
 
-    const [totalUsers, activeUsers, roleStats, totalResidents, registeredResidents] =
-      await Promise.all([
+    const [
+      totalUsers,
+      activeUsers,
+      roleStats,
+      totalResidents,
+      registeredResidents,
+      totalApartments,
+      occupiedApartments,
+    ] = await Promise.all([
         this.userModel.countDocuments({
           buildingIds: buildingObjectId,
         }),
@@ -494,6 +514,14 @@ export class BuildingsService {
         this.tenantProfileModel.countDocuments({
           buildingId: buildingObjectId,
           status: TenantProfileStatus.REGISTERED,
+        }),
+        this.apartmentModel.countDocuments(apartmentScope),
+        this.apartmentModel.countDocuments({
+          ...apartmentScope,
+          $or: [
+            { "tenantIds.0": { $exists: true } },
+            { _id: { $in: apartmentsWithProfiles } },
+          ],
         }),
       ]);
 
@@ -512,6 +540,8 @@ export class BuildingsService {
       totalResidents,
       registeredResidents,
       unregisteredResidents: Math.max(0, totalResidents - registeredResidents),
+      totalApartments,
+      occupiedApartments,
     };
   }
 
