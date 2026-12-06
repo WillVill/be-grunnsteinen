@@ -33,9 +33,34 @@ export function formatBookingDates(start: Date, end: Date): string {
   return `${fmt(first, 'd. MMMM yyyy')} – ${fmt(last, 'd. MMMM yyyy')}`;
 }
 
+type MessageResource = {
+  name: string;
+  type?: ResourceType | string;
+  cancellationDeadlineHours?: number | null;
+};
+
+/** "1 time", "48 timer". */
+export function formatHours(hours: number): string {
+  return hours === 1 ? '1 time' : `${hours} timer`;
+}
+
+/**
+ * The last moment a resident may cancel a booking starting at `start`, or null when the
+ * room has no deadline.
+ */
+export function cancellationDeadline(start: Date, hours: number | null | undefined): Date | null {
+  if (!hours || hours <= 0) return null;
+  return new Date(new Date(start).getTime() - hours * 60 * 60 * 1000);
+}
+
+function deadlineSentence(resource: MessageResource): string {
+  const hours = resource.cancellationDeadlineHours;
+  return hours && hours > 0 ? ` Frist for avbestilling er ${formatHours(hours)} før leieperioden starter.` : '';
+}
+
 /** Notification and email text for an approved booking request (wording from Grunnsteinen, 2026-12). */
 export function approvalMessage(
-  resource: { name: string; type?: ResourceType | string },
+  resource: MessageResource,
   start: Date,
   end: Date,
 ): { title: string; message: string } {
@@ -49,14 +74,14 @@ export function approvalMessage(
     title: 'Booking godkjent',
     message:
       `Din forespørsel om booking av ${room} (${dates}) er godkjent. ` +
-      `Før du får tilgang til ${place} skal det inngås en leieavtale sammen med husvert. ` +
-      'Frist for avbestilling er 48 timer før leieperioden starter.',
+      `Før du får tilgang til ${place} skal det inngås en leieavtale sammen med husvert.` +
+      deadlineSentence(resource),
   };
 }
 
 /** Text for a booking the house host made on a tenant's behalf. */
 export function hostBookingMessage(
-  resource: { name: string; type?: ResourceType | string },
+  resource: MessageResource,
   start: Date,
   end: Date,
 ): { title: string; message: string } {
@@ -70,7 +95,7 @@ export function hostBookingMessage(
     title: 'Booking bekreftet',
     message:
       `Husvert har booket ${room} for deg (${dates}). ` +
-      `Før du får tilgang til ${place} skal det inngås en leieavtale sammen med husvert. ` +
-      'Frist for avbestilling er 48 timer før leieperioden starter.',
+      `Før du får tilgang til ${place} skal det inngås en leieavtale sammen med husvert.` +
+      deadlineSentence(resource),
   };
 }

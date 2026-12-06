@@ -59,6 +59,10 @@ export class ResourceResponseDto {
   @Expose()
   requiresApproval: boolean;
 
+  @ApiPropertyOptional({ example: 48, description: 'Hours before start after which residents cannot cancel' })
+  @Expose()
+  cancellationDeadlineHours?: number;
+
   @ApiProperty({ example: true })
   @Expose()
   isActive: boolean;

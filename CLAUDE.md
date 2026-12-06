@@ -130,13 +130,16 @@ isRecurring, recurringPattern
 organizationId → organizations, buildingId → buildings?, isOrganizationWide
 name, type: selskapslokale | samlingen | gjestevaerelser | utstyr
 description, imageUrls[], pricePerDay, pricePerHour, currency, rules
-minBookingHours, maxBookingDays, requiresApproval, isActive
+minBookingHours, maxBookingDays, requiresApproval, cancellationDeadlineHours?, isActive
 availableDays[] (0-6), availableTimeStart, availableTimeEnd (HH:MM)
 ```
 
 The approval text a resident gets depends on the type: selskapslokale/samlingen use the
-"selskapsrommet" wording, gjestevaerelser "gjesterommet" (rental agreement with the house host,
-48-hour cancellation deadline); see `bookings/approval-message.ts`.
+"selskapsrommet" wording, gjestevaerelser "gjesterommet" (rental agreement with the house host);
+see `bookings/approval-message.ts`. The text states the room's `cancellationDeadlineHours`, and
+`POST /bookings/:id/cancel` enforces it: past the deadline a resident gets a 400 for a confirmed
+booking (a pending request can still be withdrawn); board/admin can always cancel. Unset or 0 =
+no deadline.
 
 `DELETE /resources/:id` deletes a resource and its blocked days only when it has no bookings
 (409 otherwise); to retire one with booking history, set `isActive: false` (hidden from residents,

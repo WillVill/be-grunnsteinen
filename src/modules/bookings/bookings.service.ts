@@ -13,7 +13,12 @@ import {
   ResourceBlock,
   ResourceBlockDocument,
 } from '../resources/schemas/resource-block.schema';
-import { approvalMessage, hostBookingMessage } from './approval-message';
+import {
+  approvalMessage,
+  cancellationDeadline,
+  formatHours,
+  hostBookingMessage,
+} from './approval-message';
 import {
   TenantProfile,
   TenantProfileDocument,
@@ -123,7 +128,7 @@ export class BookingsService {
     // Populate booking for response
     const populatedBooking = await this.bookingModel
       .findById(booking._id)
-      .populate('resourceId', 'name type')
+      .populate('resourceId', 'name type cancellationDeadlineHours')
       .populate('userId', 'name email')
       .exec();
 
@@ -303,7 +308,7 @@ export class BookingsService {
 
     return this.bookingModel
       .findById(booking._id)
-      .populate('resourceId', 'name type')
+      .populate('resourceId', 'name type cancellationDeadlineHours')
       .populate('userId', 'name email')
       .exec() as Promise<BookingDocument>;
   }
@@ -384,7 +389,7 @@ export class BookingsService {
     const [bookings, total] = await Promise.all([
       this.bookingModel
         .find(filter)
-        .populate('resourceId', 'name type')
+        .populate('resourceId', 'name type cancellationDeadlineHours')
         .populate('userId', 'name email avatarUrl avatarColor')
         .sort({ [sortBy]: sortOrder === 'desc' ? -1 : 1 })
         .skip(skip)
@@ -406,7 +411,7 @@ export class BookingsService {
     orgId: string,
   ): Promise<BookingDocument> {
     const booking = await findInOrg(this.bookingModel, bookingId, orgId, null, 'Booking')
-      .populate('resourceId', 'name type description imageUrls')
+      .populate('resourceId', 'name type description imageUrls cancellationDeadlineHours')
       .populate('userId', 'name email avatarUrl avatarColor')
       .populate('cancelledBy', 'name email')
       .exec();
@@ -475,7 +480,7 @@ export class BookingsService {
     const [bookings, total] = await Promise.all([
       this.bookingModel
         .find(filter)
-        .populate('resourceId', 'name type')
+        .populate('resourceId', 'name type cancellationDeadlineHours')
         .populate('userId', 'name email avatarUrl avatarColor')
         .sort({ [sortBy]: sortOrder === 'desc' ? -1 : 1 })
         .skip(skip)
@@ -574,7 +579,7 @@ export class BookingsService {
 
     return this.bookingModel
       .findById(bookingId)
-      .populate('resourceId', 'name type')
+      .populate('resourceId', 'name type cancellationDeadlineHours')
       .populate('userId', 'name email avatarUrl avatarColor')
       .exec() as Promise<BookingDocument>;
   }
@@ -647,7 +652,7 @@ export class BookingsService {
 
     return this.bookingModel
       .findById(bookingId)
-      .populate('resourceId', 'name type')
+      .populate('resourceId', 'name type cancellationDeadlineHours')
       .populate('userId', 'name email avatarUrl avatarColor')
       .exec() as Promise<BookingDocument>;
   }
@@ -684,6 +689,17 @@ export class BookingsService {
       throw new BadRequestException('Cannot cancel a completed booking');
     }
 
+    // Residents cannot cancel a confirmed booking after the room's deadline; the house host
+    // can. A pending request can always be withdrawn.
+    const resource = await this.resourceModel.findById(booking.resourceId);
+    const deadline = cancellationDeadline(booking.startDate, resource?.cancellationDeadlineHours);
+    if (!isBoard && booking.status === BookingStatus.CONFIRMED && deadline && new Date() > deadline) {
+      throw new BadRequestException(
+        `Fristen for avbestilling (${formatHours(resource.cancellationDeadlineHours)} før start) har gått ut. ` +
+          'Kontakt husvert hvis du må avbestille.',
+      );
+    }
+
     // Update status
     booking.status = BookingStatus.CANCELLED;
     booking.cancelledAt = new Date();
@@ -694,7 +710,6 @@ export class BookingsService {
     this.logger.log(`Booking cancelled: ${bookingId} by user ${userId}`);
 
     // Notify relevant parties
-    const resource = await this.resourceModel.findById(booking.resourceId);
     const bookingUser = await this.userModel.findById(booking.userId);
     
     if (bookingUser && resource) {
@@ -735,7 +750,7 @@ export class BookingsService {
 
     return this.bookingModel
       .findById(bookingId)
-      .populate('resourceId', 'name type')
+      .populate('resourceId', 'name type cancellationDeadlineHours')
       .populate('userId', 'name email avatarUrl avatarColor')
       .populate('cancelledBy', 'name email')
       .exec() as Promise<BookingDocument>;
@@ -767,7 +782,7 @@ export class BookingsService {
       { $set: updateData },
       { new: true },
     )
-      .populate('resourceId', 'name type')
+      .populate('resourceId', 'name type cancellationDeadlineHours')
       .populate('userId', 'name email avatarUrl avatarColor')
       .exec();
 

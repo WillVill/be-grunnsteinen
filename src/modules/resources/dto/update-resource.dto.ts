@@ -5,6 +5,8 @@ import {
   IsNumber,
   IsBoolean,
   Min,
+  IsInt,
+  Max,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
@@ -84,6 +86,18 @@ export class UpdateResourceDto {
   @IsOptional()
   @IsBoolean()
   requiresApproval?: boolean;
+
+  @ApiPropertyOptional({
+    example: 48,
+    description:
+      'Residents cannot cancel a confirmed booking later than this many hours before it starts; board/admin still can. 0 = no deadline.',
+  })
+  @IsOptional()
+  @IsInt({ message: 'Fristen for avbestilling må være et helt antall timer' })
+  @Min(0)
+  @Max(720, { message: 'Fristen for avbestilling kan være høyst 720 timer' })
+  @Type(() => Number)
+  cancellationDeadlineHours?: number;
 
   @ApiPropertyOptional({
     example: true,

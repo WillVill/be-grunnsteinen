@@ -76,6 +76,13 @@ export class Resource {
   @Prop({ default: false })
   requiresApproval: boolean;
 
+  /**
+   * Residents cannot cancel a confirmed booking later than this many hours before it
+   * starts (the house host still can). Unset or 0: no deadline.
+   */
+  @Prop({ min: 0, max: 720 })
+  cancellationDeadlineHours?: number;
+
   @Prop({ default: true, index: true })
   isActive: boolean;
 
