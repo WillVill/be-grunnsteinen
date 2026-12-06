@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   Logger,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -309,21 +310,26 @@ export class ResourcesService {
   }
 
   /**
-   * Deactivate resource
+   * Delete a resource for good, with its blocked days. A resource with any booking (past,
+   * pending or cancelled) is kept so booking history stays intact: hide it instead.
    */
-  async deactivate(resourceId: string, orgId: string): Promise<ResourceDocument> {
-    const resource = await this.resourceModel.findOneAndUpdate(
-      inOrg(resourceId, orgId, 'Resource'),
-      { $set: { isActive: false } },
-      { new: true },
-    );
-
+  async remove(resourceId: string, orgId: string): Promise<void> {
+    const filter = inOrg<ResourceDocument>(resourceId, orgId, 'Resource');
+    const resource = await this.resourceModel.findOne(filter);
     if (!resource) {
       throw new NotFoundException('Resource not found');
     }
 
-    this.logger.log(`Resource deactivated: ${resource.name} (${resourceId})`);
-    return resource;
+    const scope = { resourceId: resource._id, organizationId: new Types.ObjectId(orgId) };
+    if (await this.bookingModel.exists(scope)) {
+      throw new ConflictException(
+        'Ressursen har bookinger og kan ikke slettes. Skjul den for beboerne i stedet.',
+      );
+    }
+
+    await this.blockModel.deleteMany(scope);
+    await this.resourceModel.deleteOne(filter);
+    this.logger.log(`Resource deleted: ${resource.name} (${resourceId})`);
   }
 
   /**

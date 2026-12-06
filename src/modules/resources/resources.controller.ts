@@ -301,20 +301,20 @@ export class ResourcesController {
   @Delete(':id')
   @UseGuards(RolesGuard)
   @Roles('board', 'admin')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Deactivate resource (Board/Admin only)' })
-  @ApiResponse({
-    status: 200,
-    description: 'Resource deactivated',
-    type: ResourceResponseDto,
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete resource (Board/Admin only)',
+    description:
+      'Deletes the resource and its blocked days. Refused with 409 when it has bookings; hide it with PATCH isActive=false instead.',
   })
+  @ApiResponse({ status: 204, description: 'Resource deleted' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   @ApiResponse({ status: 404, description: 'Resource not found' })
-  async deactivate(
+  @ApiResponse({ status: 409, description: 'Resource has bookings' })
+  async remove(
     @CurrentUser() user: CurrentUserData,
     @Param('id') id: string,
-  ) {
-    return this.resourcesService.deactivate(id, user.organizationId);
+  ): Promise<void> {
+    await this.resourcesService.remove(id, user.organizationId);
   }
 }
-

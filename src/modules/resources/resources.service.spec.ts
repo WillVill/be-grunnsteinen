@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { ResourcesService } from './resources.service';
 import { Resource } from './schemas/resource.schema';
@@ -29,6 +29,9 @@ describe('ResourcesService organisation scoping', () => {
   let blockFind: jest.Mock;
   let blockCreate: jest.Mock;
   let blockDeleteOne: jest.Mock;
+  let blockDeleteMany: jest.Mock;
+  let resourceDeleteOne: jest.Mock;
+  let bookingExists: jest.Mock;
   let bookings: any[];
   let blocks: any[];
 
@@ -66,19 +69,27 @@ describe('ResourcesService organisation scoping', () => {
     blockFind = jest.fn(() => chain(() => blocks));
     blockCreate = jest.fn(async (doc) => ({ _id: new Types.ObjectId(), ...doc }));
     blockDeleteOne = jest.fn().mockResolvedValue({ deletedCount: 1 });
+    blockDeleteMany = jest.fn().mockResolvedValue({ deletedCount: 0 });
+    resourceDeleteOne = jest.fn().mockResolvedValue({ deletedCount: 1 });
+    bookingExists = jest.fn().mockResolvedValue(null);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ResourcesService,
         {
           provide: getModelToken(Resource.name),
-          useValue: { findOne: resourceFindOne, findOneAndUpdate: resourceFindOneAndUpdate, create: resourceCreate },
+          useValue: {
+            findOne: resourceFindOne,
+            findOneAndUpdate: resourceFindOneAndUpdate,
+            create: resourceCreate,
+            deleteOne: resourceDeleteOne,
+          },
         },
         {
           provide: getModelToken(ResourceBlock.name),
-          useValue: { find: blockFind, create: blockCreate, deleteOne: blockDeleteOne },
+          useValue: { find: blockFind, create: blockCreate, deleteOne: blockDeleteOne, deleteMany: blockDeleteMany },
         },
-        { provide: getModelToken(Booking.name), useValue: { find: bookingFind, findOne: bookingFindOne } },
+        { provide: getModelToken(Booking.name), useValue: { find: bookingFind, findOne: bookingFindOne, exists: bookingExists } },
         { provide: S3Service, useValue: s3 },
         { provide: ConceptsService, useValue: { assertConceptInOrg: jest.fn(), assertBuildingInConcept } },
       ],
@@ -100,8 +111,10 @@ describe('ResourcesService organisation scoping', () => {
       await expect(service.update(resourceId, otherOrgId, { name: 'x' } as any)).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('deactivate', async () => {
-      await expect(service.deactivate(resourceId, otherOrgId)).rejects.toBeInstanceOf(NotFoundException);
+    it('remove, without deleting anything', async () => {
+      await expect(service.remove(resourceId, otherOrgId)).rejects.toBeInstanceOf(NotFoundException);
+      expect(resourceDeleteOne).not.toHaveBeenCalled();
+      expect(blockDeleteMany).not.toHaveBeenCalled();
     });
 
     it('add and remove images', async () => {
@@ -123,11 +136,24 @@ describe('ResourcesService organisation scoping', () => {
   });
 
   describe('own organisation', () => {
-    it('update and deactivate filter by organisation', async () => {
+    it('update filters by organisation', async () => {
       await service.update(resourceId, orgId, { name: 'x' } as any);
-      await service.deactivate(resourceId, orgId);
       expect(resourceFindOneAndUpdate.mock.calls[0][0]).toEqual(ownFilter);
-      expect(resourceFindOneAndUpdate.mock.calls[1][0]).toEqual(ownFilter);
+    });
+
+    it('remove deletes the resource and its blocked days', async () => {
+      await service.remove(resourceId, orgId);
+      const scope = { resourceId: resource._id, organizationId: new Types.ObjectId(orgId) };
+      expect(bookingExists).toHaveBeenCalledWith(scope);
+      expect(blockDeleteMany).toHaveBeenCalledWith(scope);
+      expect(resourceDeleteOne).toHaveBeenCalledWith(ownFilter);
+    });
+
+    it('remove refuses a resource with bookings and deletes nothing', async () => {
+      bookingExists.mockResolvedValue({ _id: new Types.ObjectId() });
+      await expect(service.remove(resourceId, orgId)).rejects.toBeInstanceOf(ConflictException);
+      expect(blockDeleteMany).not.toHaveBeenCalled();
+      expect(resourceDeleteOne).not.toHaveBeenCalled();
     });
 
     it('uploads the image after loading the resource and attaches it', async () => {

@@ -12,6 +12,8 @@ import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ResourceType } from '../schemas/resource.schema';
 
+const HH_MM = /^([0-1][0-9]|2[0-3]):[0-5][0-9]$/;
+
 export class CreateResourceDto {
   @ApiPropertyOptional({
     example: '507f1f77bcf86cd799439011',
@@ -116,6 +118,22 @@ export class CreateResourceDto {
   @IsOptional()
   @IsBoolean()
   requiresApproval?: boolean;
+
+  @ApiPropertyOptional({
+    example: '08:00',
+    description: 'Available time start (HH:MM format)',
+  })
+  @IsOptional()
+  @Matches(HH_MM, { message: 'Starttid må være på formatet TT:MM' })
+  availableTimeStart?: string;
+
+  @ApiPropertyOptional({
+    example: '22:00',
+    description: 'Available time end (HH:MM format)',
+  })
+  @IsOptional()
+  @Matches(HH_MM, { message: 'Sluttid må være på formatet TT:MM' })
+  availableTimeEnd?: string;
 
   @ApiPropertyOptional({
     example: 'gallery/selskapslokale.jpg',

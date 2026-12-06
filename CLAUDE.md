@@ -138,6 +138,10 @@ The approval text a resident gets depends on the type: selskapslokale/samlingen 
 "selskapsrommet" wording, gjestevaerelser "gjesterommet" (rental agreement with the house host,
 48-hour cancellation deadline); see `bookings/approval-message.ts`.
 
+`DELETE /resources/:id` deletes a resource and its blocked days only when it has no bookings
+(409 otherwise); to retire one with booking history, set `isActive: false` (hidden from residents,
+still listed for admins via `?isActive=false`).
+
 #### `resourceblocks`
 ```
 organizationId → organizations, resourceId → resources
